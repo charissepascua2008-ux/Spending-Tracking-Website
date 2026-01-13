@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ramon NHS - Smart Spending Tracker (Persistent)</title>
+<style>
+  body{font-family:Segoe UI, Roboto, Arial, sans-serif; margin:0; background:#f3faf3; color:#222; padding:18px;}
+  .container{max-width:880px;margin:0 auto;background:#fff;padding:18px;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.06)}
+  h1{color:#237523;text-align:center;margin:0 0 6px}
+  p.lead{text-align:center;color:#444;margin:6px 0 16px}
+  label{display:block;margin-top:10px;font-weight:600}
+  input,select,button{width:100%;padding:9px;border:1px solid #ccc;border-radius:6px;margin-top:6px;box-sizing:border-box}
+  button{background:#237523;color:#fff;border:0;cursor:pointer;padding:10px 12px}
+  button.secondary{background:#eef6ee;color:#333;border:1px solid #d6ead6}
+  .section{background:#fbfffb;border:1px solid #e6f6e6;padding:12px;border-radius:8px;margin-top:12px}
+  table{width:100%;border-collapse:collapse;margin-top:8px}
+  th,td{border:1px solid #e9f3e9;padding:6px;text-align:center}
+  th{background:#eef7ee;color:#237523}
+  .dailyAllowance{font-weight:700;color:#1b6b1b}
+  .result{background:#f9fff9;border:1px solid #d8efd8;padding:12px;border-radius:8px;margin-top:12px}
+  .tip{background:#eef9ee;border-left:4px solid #2d8b2d;padding:10px;margin-top:12px}
+  footer{text-align:center;color:#666;font-size:13px;margin-top:14px}
+  .small{font-size:13px;color:#444}
+</style>
+</head>
+<body>
+  <div class="container">
+    <h1>Ramon National High School</h1>
+    <p class="lead"><strong>Smart Spending Tracker</strong><br>Plan allowances, record daily expenses (Mon–Fri), and build saving habits.</p>
+
+    <div class="section">
+      <label>Weekly Allowance (₱100–₱1000)</label>
+      <input id="allowance" type="number" min="100" max="1000" placeholder="Enter weekly allowance (e.g., 500)">
+
+      <label>Savings Plan</label>
+      <select id="plan">
+        <option value="0.30">Conservative — Save 30%</option>
+        <option value="0.25" selected>Moderate — Save 25%</option>
+        <option value="0.15">Light — Save 15%</option>
+      </select>
+
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button id="btnGenerate">Generate Weekly Budget Plan</button>
+        <button id="btnClearAll" class="secondary">Reset All (Manual)</button>
+      </div>
+
+      <div id="result" class="result" style="display:none"></div>
+    </div>
+
+    <div id="expenseSection" class="section" style="display:none">
+      <h2 style="margin:0 0 8px;color:#237523">Daily Expense Tracker (Monday–Friday)</h2>
+      <p class="small">Your daily allowance is shown per day. Type your spending in each category — entries save automatically.</p>
+
+      <table id="tracker">
+        <thead>
+          <tr>
+            <th>Day</th>
+            <th>Daily Allowance (₱)</th>
+            <th>Food (₱)</th>
+            <th>Transport (₱)</th>
+            <th>Other (₱)</th>
+            <th>Total Spent (₱)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- rows will be injected -->
+        </tbody>
+      </table>
+
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button id="btnCalculate">Calculate Weekly Spending</button>
+        <button id="btnSaveSnapshot" class="secondary">Save Snapshot</button>
+      </div>
+
+      <div id="summary" class="result" style="display:none"></div>
+    </div>
+
+    <div id="tipBox" class="tip">
+      <strong>Tip:</strong> Save first (25–30%), then divide the rest for food, transport, and other needs. Record every expense daily to become aware of your spending.
+    </div>
+
+    <footer>Data saved locally on your device. Records are cleared only when you click "Calculate Weekly Spending" on a Friday. © Ramon NHS</footer>
+  </div>
+
+<script>
+// --- Utility & storage keys
+const STORAGE_KEY = 'rnhs_week_data_v1';
+
+// days
+const DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday'];
+
+// load or init data structure
+function loadData(){
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if(!raw) return {
+    allowance: 0,
+    plan: 0.25,
+    savedAmount: 0,
+    generated: false,
+    dailyAllowance: 0,
+    days: DAYS.map(()=>({food:0,transport:0,other:0,total:0}))
+  };
+  try { return JSON.parse(raw); } catch(e){ console.warn('Invalid storage, resetting'); localStorage.removeItem(STORAGE_KEY); return loadData(); }
+}
+
+function saveData(data){ localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+
+let data = loadData();
+
+// --- DOM refs
+const allowanceEl = document.getElementById('allowance');
+const planEl = document.getElementById('plan');
+const btnGenerate = document.getElementById('btnGenerate');
+const btnClearAll = document.getElementById('btnClearAll');
+const resultDiv = document.getElementById('result');
+const expenseSection = document.getElementById('expenseSection');
+const trackerTbody = document.querySelector('#tracker tbody');
+const btnCalculate = document.getElementById('btnCalculate');
+const summaryDiv = document.getElementById('summary');
+const tipBox = document.getElementById('tipBox');
+const btnSaveSnapshot = document.getElementById('btnSaveSnapshot');
+
+// initialize UI from data
+function initUI(){
+  allowanceEl.value = data.allowance || '';
+  planEl.value = data.plan || '0.25';
+  if(data.generated){
+    showResult();
+    populateTracker();
+    expenseSection.style.display = 'block';
+  } else {
+    resultDiv.style.display = 'none';
+    expenseSection.style.display = 'none';
+  }
+}
+initUI();
+
+// --- Generate plan
+btnGenerate.addEventListener('click', ()=>{
+  const allowance = Number(allowanceEl.value);
+  const plan = Number(planEl.value);
+  if(!allowance || allowance < 100 || allowance > 1000){
+    alert('Please enter a weekly allowance between ₱100 and ₱1000.');
+    return;
+  }
+
+  // compute
+  const saveAmt = Math.round(allowance * plan * 100) / 100;
+  const remaining = Math.round((allowance - saveAmt) * 100) / 100;
+  const food = Math.round(remaining * 0.5);
+  const transport = Math.round(remaining * 0.25);
+  const others = Math.round(remaining * 0.25);
+  const dailyAllowance = Math.round((remaining / 5) * 100) / 100;
+
+  // update data & save
+  data.allowance = allowance;
+  data.plan = plan;
+  data.savedAmount = saveAmt;
+  data.generated = true;
+  data.dailyAllowance = dailyAllowance;
+  // If days array not present, init
+  if(!Array.isArray(data.days) || data.days.length !== 5){
+    data.days = DAYS.map(()=>({food:0,transport:0,other:0,total:0}));
+  }
+  saveData(data);
+
+  showResult();
+  populateTracker();
+  expenseSection.style.display = 'block';
+  summaryDiv.style.display = 'none';
+});
+
+// show result area
+function showResult(){
+  const allowance = data.allowance;
+  const plan = data.plan;
+  const saveAmt = data.savedAmount;
+  const remaining = Math.round((allowance - saveAmt) * 100) / 100;
+  const perDay = (remaining / 5).toFixed(2);
+  resultDiv.style.display = 'block';
+  resultDiv.innerHTML = `
+    <h3 style="margin:0 0 6px">Weekly Budget Plan Summary</h3>
+    <p style="margin:6px 0"><strong>Total Allowance:</strong> ₱${allowance.toFixed(2)}</p>
+    <p style="margin:6px 0"><strong>Recommended Savings (${Math.round(plan*100)}%):</strong> ₱${saveAmt.toFixed(2)}</p>
+    <p style="margin:6px 0"><strong>Remaining for Weekly Expenses:</strong> ₱${remaining.toFixed(2)}</p>
+    <table>
+      <tr><th>Day</th><th>Daily Allowance (₱)</th><th>Food (₱)</th><th>Transport (₱)</th><th>Other (₱)</th><th>Daily Total (₱)</th></tr>
+      ${DAYS.map((_d,i)=>`<tr><td>${_d}</td><td class="dailyAllowance">${perDay}</td><td>${(Math.round((remaining*0.5/5)*100)/100).toFixed(2)}</td><td>${(Math.round((remaining*0.25/5)*100)/100).toFixed(2)}</td><td>${(Math.round((remaining*0.25/5)*100)/100).toFixed(2)}</td><td>${perDay}</td></tr>`).join('')}
+    </table>
+    <p style="margin-top:8px">💡 <strong>Tip:</strong> Save first, then plan your spending for food, transport and other needs.</p>
+  `;
+}
+
+// --- Tracker populate and auto-save
+function populateTracker(){
+  trackerTbody.innerHTML = '';
+  data.days.forEach((d,i)=>{
+    const tr = document.createElement('tr');
+
+    tr.innerHTML = `
+      <td>${DAYS[i]}</td>
+      <td class="dailyAllowanceCell">${data.dailyAllowance.toFixed(2)}</td>
+      <td><input data-day="${i}" data-type="food" type="number" min="0" value="${d.food||''}" style="width:100%;padding:6px;border-radius:4px"></td>
+      <td><input data-day="${i}" data-type="transport" type="number" min="0" value="${d.transport||''}" style="width:100%;padding:6px;border-radius:4px"></td>
+      <td><input data-day="${i}" data-type="other" type="number" min="0" value="${d.other||''}" style="width:100%;padding:6px;border-radius:4px"></td>
+      <td class="total">${(d.total||0).toFixed(2)}</td>
+    `;
+    trackerTbody.appendChild(tr);
+  });
+
+  // add input listeners to auto-save
+  trackerTbody.querySelectorAll('input').forEach(inp=>{
+    inp.addEventListener('input', onExpenseInput);
+  });
+
+  // update daily allowance cells
+  document.querySelectorAll('.dailyAllowanceCell').forEach(el=> el.textContent = (data.dailyAllowance||0).toFixed(2));
+}
+
+// when student types in expense
+function onExpenseInput(e){
+  const day = Number(e.target.getAttribute('data-day'));
+  const type = e.target.getAttribute('data-type'); // food/transport/other
+  const val = Number(e.target.value) || 0;
+  // update data and totals
+  data.days[day][type] = val;
+  data.days[day].total = Number(( (data.days[day].food||0) + (data.days[day].transport||0) + (data.days[day].other||0) ).toFixed(2));
+  saveData(data);
+  // update total cell
+  const row = e.target.closest('tr');
+  if(row) row.querySelector('.total').textContent = data.days[day].total.toFixed(2);
+}
+
+// --- Calculate weekly spending
+btnCalculate.addEventListener('click', ()=>{
+  // compute total spent
+  const totalSpent = data.days.reduce((acc,d)=> acc + (Number(d.total)||0), 0);
+  const allowance = data.allowance || 0;
+  const saveAmt = Math.round(allowance * (data.plan||0.25) * 100)/100;
+  const remaining = Math.round((allowance - saveAmt) * 100)/100;
+
+  let feedback = '';
+  if(totalSpent > remaining) feedback = '⚠️ You overspent this week. Review your daily expenses and find where to reduce spending.';
+  else if(totalSpent < remaining - 20) feedback = '✅ Great job! You saved more than planned — keep it up!';
+  else feedback = '👍 You are close to your planned budget. Keep tracking to stay consistent.';
+
+  summaryDiv.style.display = 'block';
+  summaryDiv.innerHTML = `
+    <p><strong>Your total spending for the week:</strong> ₱${totalSpent.toFixed(2)}</p>
+    <p><strong>Planned weekly spending limit (after savings):</strong> ₱${remaining.toFixed(2)}</p>
+    <p><strong>Feedback:</strong> ${feedback}</p>
+    <p class="small">Note: Records will be cleared <strong>only if today is Friday and you click Calculate</strong>. Otherwise data remains saved.</p>
+  `;
+
+  // if today is Friday -> clear records after showing summary
+  const today = new Date();
+  const isFriday = today.getDay() === 5; // Sunday=0, Friday=5
+  if(isFriday){
+    // clear weekly data after short confirmation
+    if(confirm('Today is Friday. Calculate will clear this week\'s records from your device. Proceed to clear?')){
+      // reset data but keep plan and allowance so they can generate next week if needed
+      data.days = DAYS.map(()=>({food:0,transport:0,other:0,total:0}));
+      data.generated = false; // could keep true, but we clear generated so UI hides tracker if desired
+      data.dailyAllowance = 0;
+      data.savedAmount = 0;
+      saveData(data);
+      // refresh UI
+      initUI();
+      alert('Weekly records cleared. You can start a new week.');
+    }
+  }
+});
+
+// manual reset (button)
+btnClearAll.addEventListener('click', ()=>{
+  if(!confirm('This will clear all stored data (allowance, plan, daily records). Continue?')) return;
+  data = {
+    allowance:0,plan:0.25,savedAmount:0,generated:false,dailyAllowance:0,days:DAYS.map(()=>({food:0,transport:0,other:0,total:0}))
+  };
+  saveData(data);
+  initUI();
+  alert('All data cleared.');
+});
+
+// Save snapshot (export to local JSON file) - optional useful for teachers
+btnSaveSnapshot.addEventListener('click', ()=>{
+  const blob = new Blob([JSON.stringify(data,null,2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `rnhs_snapshot_${new Date().toISOString().slice(0,10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+// init on load
+window.addEventListener('load', ()=> {
+  data = loadData();
+  initUI();
+});
+</script>
+</body>
+</html>
+
+
+
+
